@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:trip_viewer/models/trip_plan.dart';
 import 'package:trip_viewer/theme/app_theme.dart';
+import 'package:trip_viewer/widgets/blocks/block_common.dart';
 import 'package:trip_viewer/widgets/blocks/generic_block.dart';
 import 'package:trip_viewer/widgets/place_image.dart';
 import 'package:trip_viewer/widgets/text_container_widget.dart';
 
-class PlaceBlockWidget extends StatefulWidget {
+class PlaceBlockWidget extends StatelessWidget {
   final PlaceBlock placeBlock;
   final PlaceMetadata? metadata;
   final Expense? expense;
@@ -20,481 +21,324 @@ class PlaceBlockWidget extends StatefulWidget {
   });
 
   @override
-  State<PlaceBlockWidget> createState() => _PlaceBlockWidgetState();
-}
-
-class _PlaceBlockWidgetState extends State<PlaceBlockWidget> {
-  static const double _compactHeight = 112;
-
-  bool _isExpanded = false;
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    if (widget.compact) {
-      return SizedBox(
-        height: _compactHeight,
-        child: GenericBlock(
-          block: widget.placeBlock,
-          accentColor: AppTheme.placeColor,
-          child: _buildCompactRow(theme),
-        ),
-      );
-    }
-
     return GenericBlock(
-      block: widget.placeBlock,
+      block: placeBlock,
       accentColor: AppTheme.placeColor,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (widget.placeBlock.imageKeys.isNotEmpty ||
-              (widget.metadata != null &&
-                  widget.metadata!.imageKeys.isNotEmpty))
-            ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(16)),
-              child: SizedBox(
-                height: 180,
-                width: double.infinity,
-                child: PlaceImage(
-                    block: widget.placeBlock, metadata: widget.metadata),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildHeader(theme),
-                if (widget.metadata?.rating != null) ...[
-                  const SizedBox(height: 6),
-                  _buildRating(theme),
-                ],
-                // User's rich text note (TextContainer)
-                if (_hasPlaceText()) ...[
-                  const SizedBox(height: 8),
-                  _buildPlaceText(theme),
-                ],
-                // Fallback: plain description string
-                if (!_hasPlaceText() &&
-                    widget.placeBlock.description != null) ...[
-                  const SizedBox(height: 8),
-                  _buildExpandableDescription(
-                      theme, widget.placeBlock.description!),
-                ],
-                // Metadata description (from Google/generated)
-                if (widget.metadata?.description != null ||
-                    widget.metadata?.generatedDescription != null) ...[
-                  const SizedBox(height: 8),
-                  _buildExpandableDescription(
-                    theme,
-                    widget.metadata!.description ??
-                        widget.metadata!.generatedDescription ??
-                        '',
-                  ),
-                ],
-                if (widget.placeBlock.hotel != null) ...[
-                  const SizedBox(height: 10),
-                  _buildHotelInfo(theme),
-                ],
-                if (widget.expense != null) ...[
-                  const SizedBox(height: 8),
-                  _buildExpenseRow(theme),
-                ],
-                if (widget.placeBlock.place.formattedAddress.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.location_on_outlined,
-                          size: 16, color: theme.colorScheme.onSurfaceVariant),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          widget.placeBlock.place.formattedAddress,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+      child: compact ? _buildCompact(theme) : _buildComfortable(theme),
     );
   }
 
-  Widget _buildCompactRow(ThemeData theme) {
-    final details = _compactDetails();
+  String? get _metadataDescription =>
+      metadata?.description ?? metadata?.generatedDescription;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildCompactLeading(theme),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(0, 10, 12, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        widget.placeBlock.place.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    if (widget.placeBlock.startTime != null) ...[
-                      const SizedBox(width: 8),
-                      _buildCompactTime(theme),
-                    ],
-                  ],
-                ),
-                if (details.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    details,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 6),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.bottomLeft,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          if (widget.metadata?.rating != null) ...[
-                            _buildCompactMeta(
-                              theme,
-                              Icons.star_rounded,
-                              '${widget.metadata!.rating}',
-                              iconColor: Colors.amber,
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          if (widget.expense != null) ...[
-                            _buildCompactMeta(
-                              theme,
-                              Icons.receipt_outlined,
-                              widget.expense!.amount.format(),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          if (widget
-                              .placeBlock.place.formattedAddress.isNotEmpty)
-                            _buildCompactMeta(
-                              theme,
-                              Icons.location_on_outlined,
-                              widget.placeBlock.place.formattedAddress,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+  String get _plainText =>
+      placeBlock.text?.ops.map((op) => op.insert).join().trim() ?? '';
+
+  String? get _timeLabel {
+    final start = placeBlock.startTime;
+    if (start == null || start.isEmpty) return null;
+    final end = placeBlock.endTime;
+    return end == null || end.isEmpty ? start : '$start - $end';
   }
 
-  Widget _buildCompactLeading(ThemeData theme) {
-    final hasImage = widget.placeBlock.imageKeys.isNotEmpty ||
-        (widget.metadata != null && widget.metadata!.imageKeys.isNotEmpty);
-
-    return SizedBox(
-      width: 88,
-      child: hasImage
-          ? PlaceImage(block: widget.placeBlock, metadata: widget.metadata)
-          : ColoredBox(
-              color: theme.colorScheme.primaryContainer,
-              child: Icon(
-                Icons.place,
-                size: 22,
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
-            ),
-    );
-  }
-
-  Widget _buildCompactTime(ThemeData theme) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.schedule,
-            size: 14, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 4),
-        Text(
-          [
-            widget.placeBlock.startTime,
-            if (widget.placeBlock.endTime != null) widget.placeBlock.endTime
-          ].join(' - '),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCompactMeta(
-    ThemeData theme,
-    IconData icon,
-    String label, {
-    Color? iconColor,
-  }) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 220),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: iconColor ?? theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _compactDetails() {
-    final placeText = _plainPlaceText();
-    if (placeText.isNotEmpty) return placeText;
-    final description = widget.placeBlock.description;
-    if (description != null && description.trim().isNotEmpty) {
-      return description.trim();
-    }
-    final metadataDescription =
-        widget.metadata?.description ?? widget.metadata?.generatedDescription;
-    if (metadataDescription != null && metadataDescription.trim().isNotEmpty) {
-      return metadataDescription.trim();
-    }
-    final hotel = widget.placeBlock.hotel;
-    if (hotel == null) return '';
-    return [
-      if (hotel.checkIn != null) 'Check-in ${hotel.checkIn}',
-      if (hotel.checkOut != null) 'Check-out ${hotel.checkOut}',
-      if (hotel.confirmationNumber != null)
-        'Confirmation ${hotel.confirmationNumber}',
-    ].join(', ');
-  }
-
-  Widget _buildHeader(ThemeData theme) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            widget.placeBlock.place.name,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        if (widget.placeBlock.startTime != null) ...[
-          Icon(Icons.schedule,
-              size: 14, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 4),
-          Text(
-            [
-              widget.placeBlock.startTime,
-              if (widget.placeBlock.endTime != null) widget.placeBlock.endTime
-            ].join(' - '),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  bool _hasPlaceText() {
-    final text = widget.placeBlock.text;
-    if (text == null) return false;
-    final content = text.ops.map((op) => op.insert).join().trim();
-    return content.isNotEmpty;
-  }
-
-  String _plainPlaceText() {
-    final text = widget.placeBlock.text;
-    if (text == null) return '';
-    return text.ops.map((op) => op.insert).join().trim();
-  }
-
-  Widget _buildPlaceText(ThemeData theme) {
-    return TextContainerWidget(textContainer: widget.placeBlock.text!);
-  }
-
-  Widget _buildRating(ThemeData theme) {
-    return Row(
-      children: [
-        const Icon(Icons.star_rounded, size: 16, color: Colors.amber),
-        const SizedBox(width: 4),
-        Text(
-          '${widget.metadata!.rating}',
-          style:
-              theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        if (widget.metadata!.numRatings != null) ...[
-          const SizedBox(width: 4),
-          Text(
-            '(${_formatNumber(widget.metadata!.numRatings!)})',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildExpenseRow(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiaryContainer.withAlpha(80),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.receipt_outlined,
-              size: 14, color: theme.colorScheme.onTertiaryContainer),
-          const SizedBox(width: 6),
-          Text(
-            widget.expense!.amount.format(),
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onTertiaryContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildExpandableDescription(ThemeData theme, String description) {
-    final isLong = description.length > 150;
-    final displayText = _isExpanded || !isLong
-        ? description
-        : '${description.substring(0, 150)}...';
+  Widget _buildComfortable(ThemeData theme) {
+    final hasText = _plainText.isNotEmpty;
+    final description = placeBlock.description;
+    final metadataDescription = _metadataDescription;
+    final address = placeBlock.place.formattedAddress;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          displayText,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        if (getImageUrl(placeBlock, metadata) != null)
+          SizedBox(
+            height: 180,
+            width: double.infinity,
+            child: PlaceImage(block: placeBlock, metadata: metadata),
           ),
-        ),
-        if (isLong)
-          GestureDetector(
-            onTap: () => setState(() => _isExpanded = !_isExpanded),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                _isExpanded ? 'Show less' : 'Show more',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.primary,
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ..._buildTime(theme),
+              Text(
+                placeBlock.place.name,
+                style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              if (metadata?.rating != null) ...[
+                const SizedBox(height: 6),
+                _buildRating(theme),
+              ],
+              // The user's own rich text wins over the plain description.
+              if (hasText)
+                TextContainerWidget(textContainer: placeBlock.text!)
+              else if (description != null && description.isNotEmpty)
+                _ExpandableText(description),
+              if (metadataDescription != null && metadataDescription.isNotEmpty)
+                _ExpandableText(metadataDescription),
+              if (placeBlock.hotel != null) _buildHotelInfo(theme),
+              if (expense != null) BlockExpenseRow(expense: expense!),
+              if (address.isNotEmpty)
+                BlockInfoRow(icon: Icons.location_on_outlined, label: address),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompact(ThemeData theme) {
+    const imageWidth = 88.0;
+    final details = _compactDetails();
+    final meta = _compactMeta(theme);
+
+    // The content drives the height and the image stretches to match it.
+    return Stack(
+      children: [
+        PositionedDirectional(
+          start: 0,
+          top: 0,
+          bottom: 0,
+          width: imageWidth,
+          child: CoverImage(url: getImageUrl(placeBlock, metadata)),
+        ),
+        Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 96),
+          alignment: AlignmentDirectional.centerStart,
+          padding:
+              const EdgeInsetsDirectional.fromSTEB(imageWidth + 12, 10, 12, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ..._buildTime(theme),
+              Text(
+                placeBlock.place.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (details.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  details,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (meta.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text.rich(
+                  TextSpan(children: meta),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// One line of icon + text pairs. Not scrollable, as that would steal the
+  /// horizontal swipes used to move between days.
+  List<InlineSpan> _compactMeta(ThemeData theme) {
+    final address = placeBlock.place.formattedAddress;
+    final items = <(IconData, Color, String)>[
+      if (metadata?.rating != null)
+        (Icons.star_rounded, Colors.amber, '${metadata!.rating}'),
+      if (expense != null)
+        (
+          Icons.receipt_outlined,
+          theme.colorScheme.onSurfaceVariant,
+          expense!.amount.format(),
+        ),
+      if (address.isNotEmpty)
+        (
+          Icons.location_on_outlined,
+          theme.colorScheme.onSurfaceVariant,
+          address,
+        ),
+    ];
+    return [
+      for (final (index, (icon, color, label)) in items.indexed) ...[
+        if (index > 0) const TextSpan(text: '   '),
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Icon(icon, size: 14, color: color),
+        ),
+        TextSpan(text: ' $label'),
+      ],
+    ];
+  }
+
+  String _compactDetails() {
+    final hotel = placeBlock.hotel;
+    final candidates = [
+      _plainText,
+      placeBlock.description?.trim() ?? '',
+      _metadataDescription?.trim() ?? '',
+      if (hotel != null)
+        [
+          if (hotel.checkIn != null) 'Check-in ${hotel.checkIn}',
+          if (hotel.checkOut != null) 'Check-out ${hotel.checkOut}',
+          if (hotel.confirmationNumber != null)
+            'Confirmation ${hotel.confirmationNumber}',
+        ].join(', '),
+    ];
+    return candidates.firstWhere((text) => text.isNotEmpty, orElse: () => '');
+  }
+
+  List<Widget> _buildTime(ThemeData theme) {
+    final label = _timeLabel;
+    if (label == null) return const [];
+    return [
+      Row(
+        children: [
+          Icon(Icons.schedule, size: 14, color: theme.colorScheme.primary),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
+        ],
+      ),
+      const SizedBox(height: 2),
+    ];
+  }
+
+  Widget _buildRating(ThemeData theme) {
+    final numRatings = metadata!.numRatings;
+    return Row(
+      children: [
+        const Icon(Icons.star_rounded, size: 16, color: Colors.amber),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: '${metadata!.rating}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (numRatings != null)
+                  TextSpan(
+                    text: ' (${_formatNumber(numRatings)})',
+                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+              ],
+            ),
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildHotelInfo(ThemeData theme) {
-    final hotel = widget.placeBlock.hotel!;
+    final hotel = placeBlock.hotel!;
     return Container(
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withAlpha(100),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.hotel,
-                  size: 16, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 6),
-              Text(
-                'Hotel Information',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          const BlockInfoRow(
+            icon: Icons.hotel,
+            label: 'Hotel Information',
+            emphasized: true,
           ),
-          if (hotel.checkIn != null) ...[
-            const SizedBox(height: 6),
-            _infoRow(theme, Icons.login, 'Check-in: ${hotel.checkIn}'),
-          ],
-          if (hotel.checkOut != null) ...[
-            const SizedBox(height: 4),
-            _infoRow(theme, Icons.logout, 'Check-out: ${hotel.checkOut}'),
-          ],
-          if (hotel.confirmationNumber != null) ...[
-            const SizedBox(height: 4),
-            _infoRow(theme, Icons.confirmation_number,
-                'Confirmation: ${hotel.confirmationNumber}'),
-          ],
+          if (hotel.checkIn != null)
+            BlockInfoRow(
+              icon: Icons.login,
+              label: 'Check-in',
+              detail: hotel.checkIn,
+            ),
+          if (hotel.checkOut != null)
+            BlockInfoRow(
+              icon: Icons.logout,
+              label: 'Check-out',
+              detail: hotel.checkOut,
+            ),
+          if (hotel.confirmationNumber != null)
+            BlockInfoRow(
+              icon: Icons.confirmation_number_outlined,
+              label: 'Confirmation',
+              detail: hotel.confirmationNumber,
+            ),
         ],
       ),
-    );
-  }
-
-  Widget _infoRow(ThemeData theme, IconData icon, String text) {
-    return Row(
-      children: [
-        Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(text, style: theme.textTheme.bodySmall),
-        ),
-      ],
     );
   }
 
   String _formatNumber(int number) {
     if (number >= 1000) return '${(number / 1000).toStringAsFixed(1)}k';
     return number.toString();
+  }
+}
+
+class _ExpandableText extends StatefulWidget {
+  final String text;
+
+  const _ExpandableText(this.text);
+
+  @override
+  State<_ExpandableText> createState() => _ExpandableTextState();
+}
+
+class _ExpandableTextState extends State<_ExpandableText> {
+  static const _collapsedLength = 150;
+
+  bool _isExpanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isLong = widget.text.length > _collapsedLength;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _isExpanded || !isLong
+                ? widget.text
+                : '${widget.text.characters.take(_collapsedLength)}...',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (isLong)
+            TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () => setState(() => _isExpanded = !_isExpanded),
+              child: Text(_isExpanded ? 'Show less' : 'Show more'),
+            ),
+        ],
+      ),
+    );
   }
 }

@@ -1,7 +1,10 @@
-import 'package:flutter/material.dart';
-import 'package:trip_viewer/models/trip_plan.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:developer';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trip_viewer/models/trip_plan.dart';
 
 class PackingItem {
   final String id;
@@ -24,12 +27,22 @@ class PackingItem {
       };
 
   factory PackingItem.fromJson(Map<String, dynamic> json) => PackingItem(
-        id: json['id'],
-        name: json['name'],
-        category: json['category'],
-        packed: json['packed'] ?? false,
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        category: json['category'] as String? ?? 'Other',
+        packed: json['packed'] as bool? ?? false,
       );
 }
+
+const _allCategories = 'All';
+const _categoryIcons = {
+  'Essentials': Icons.star,
+  'Clothing': Icons.checkroom,
+  'Toiletries': Icons.bathroom,
+  'Electronics': Icons.devices,
+  'Documents': Icons.description,
+  'Other': Icons.category,
+};
 
 class PackingListPage extends StatefulWidget {
   final TripPlan tripPlan;
@@ -44,417 +57,402 @@ class PackingListPage extends StatefulWidget {
 class _PackingListPageState extends State<PackingListPage> {
   final List<PackingItem> _items = [];
   bool _isLoading = true;
-  String _selectedCategory = 'All';
-  final List<String> _categories = [
-    'All',
-    'Essentials',
-    'Clothing',
-    'Toiletries',
-    'Electronics',
-    'Documents',
-    'Other'
-  ];
+  String _selectedCategory = _allCategories;
+  int _lastId = 0;
+  bool _isSaving = false;
+  bool _hasUnsavedChanges = false;
 
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _categoryController = TextEditingController();
+  late final String _storageKey =
+      'packing_list_${widget.tripId ?? widget.tripPlan.title.replaceAll(' ', '_')}';
 
   @override
   void initState() {
     super.initState();
-    _loadItems();
+    unawaited(_loadItems());
   }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _categoryController.dispose();
-    super.dispose();
-  }
-
-  String get _storageKey =>
-      'packing_list_${widget.tripId ?? widget.tripPlan.title.replaceAll(' ', '_')}';
 
   Future<void> _loadItems() async {
-    setState(() {
-      _isLoading = true;
-    });
-
     try {
       final prefs = await SharedPreferences.getInstance();
-      final itemsJson = prefs.getString(_storageKey);
-
-      if (itemsJson != null) {
-        final List<dynamic> decodedItems = jsonDecode(itemsJson);
-        final loadedItems =
-            decodedItems.map((item) => PackingItem.fromJson(item)).toList();
-
-        setState(() {
-          _items.clear();
-          _items.addAll(loadedItems);
-        });
-      } else {
-        // If no items found, add some defaults based on trip data
+      final stored = prefs.getString(_storageKey);
+      if (stored == null) {
         _addDefaultItems();
+      } else {
+        final ids = <String>{};
+        for (final json in (jsonDecode(stored) as List).whereType<Map>()) {
+          final item = PackingItem.fromJson(Map<String, dynamic>.from(json));
+          // Older versions could store several items under the same id.
+          _items.add(
+            item.id.isNotEmpty && ids.add(item.id)
+                ? item
+                : PackingItem(
+                    id: _generateId(),
+                    name: item.name,
+                    category: item.category,
+                    packed: item.packed,
+                  ),
+          );
+        }
       }
     } catch (e) {
-      _showErrorSnackBar('Error loading packing list: $e');
-    } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      log('Error loading packing list: $e');
+      _showMessage('Could not load the packing list');
     }
+    if (mounted) setState(() => _isLoading = false);
   }
 
   void _addDefaultItems() {
-    // Add some default items based on trip
-    final defaultItems = [
-      PackingItem(id: _generateId(), name: 'Passport', category: 'Documents'),
-      PackingItem(
-          id: _generateId(), name: 'Phone Charger', category: 'Electronics'),
-      PackingItem(
-          id: _generateId(), name: 'Toothbrush', category: 'Toiletries'),
-      PackingItem(
-          id: _generateId(), name: 'Medications', category: 'Essentials'),
-    ];
-
-    setState(() {
-      _items.addAll(defaultItems);
-    });
-
-    _saveItems();
+    for (final (name, category) in const [
+      ('Passport', 'Documents'),
+      ('Phone Charger', 'Electronics'),
+      ('Toothbrush', 'Toiletries'),
+      ('Medications', 'Essentials'),
+    ]) {
+      _items
+          .add(PackingItem(id: _generateId(), name: name, category: category));
+    }
+    unawaited(_saveItems());
   }
 
+  /// Saves the latest state. Changes made during a write are merged into a
+  /// single follow-up write, which completes even if the page is closed.
   Future<void> _saveItems() async {
+    _hasUnsavedChanges = true;
+    if (_isSaving) return;
+    _isSaving = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final itemsJson =
-          jsonEncode(_items.map((item) => item.toJson()).toList());
-      await prefs.setString(_storageKey, itemsJson);
+      while (_hasUnsavedChanges) {
+        _hasUnsavedChanges = false;
+        if (!await prefs.setString(_storageKey, jsonEncode(_items))) {
+          throw StateError('Write rejected');
+        }
+      }
     } catch (e) {
-      _showErrorSnackBar('Error saving packing list: $e');
+      log('Error saving packing list: $e');
+      _showMessage('Could not save the packing list');
+    } finally {
+      _isSaving = false;
     }
   }
 
-  void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+  void _change(VoidCallback change) {
+    setState(change);
+    unawaited(_saveItems());
+  }
+
+  void _showMessage(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), action: action, persist: false),
+      );
   }
 
   String _generateId() {
-    return DateTime.now().millisecondsSinceEpoch.toString();
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _lastId = now > _lastId ? now : _lastId + 1;
+    return '$_lastId';
   }
 
-  void _addItem(String name, String category) {
-    if (name.trim().isEmpty) return;
-
-    final newItem = PackingItem(
-      id: _generateId(),
-      name: name,
-      category: category.isEmpty ? 'Other' : category,
+  void _deleteItem(PackingItem item) {
+    final index = _items.indexOf(item);
+    if (index == -1) return;
+    _change(() => _items.removeAt(index));
+    _showMessage(
+      '${item.name} removed',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () {
+          if (!mounted) return;
+          _change(() => _items.insert(index.clamp(0, _items.length), item));
+        },
+      ),
     );
-
-    setState(() {
-      _items.add(newItem);
-    });
-
-    _saveItems();
   }
 
-  void _toggleItemStatus(String id) {
-    setState(() {
-      final item = _items.firstWhere((item) => item.id == id);
-      item.packed = !item.packed;
-    });
-
-    _saveItems();
-  }
-
-  void _deleteItem(String id) {
-    setState(() {
-      _items.removeWhere((item) => item.id == id);
-    });
-
-    _saveItems();
-  }
-
-  void _showAddItemDialog() {
-    _nameController.clear();
-    _categoryController.text = 'Other';
-
-    showDialog(
+  Future<void> _showAddItemDialog() async {
+    final result = await showDialog<({String name, String category})>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add Item'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Item Name',
-              ),
-              autofocus: true,
+      builder: (context) => _AddItemDialog(
+        initialCategory:
+            _selectedCategory == _allCategories ? 'Other' : _selectedCategory,
+      ),
+    );
+    if (result == null || !mounted) return;
+    _change(
+      () => _items.add(
+        PackingItem(
+          id: _generateId(),
+          name: result.name,
+          category: result.category,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Packing list')),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _buildList(context),
+      floatingActionButton: _isLoading
+          ? null
+          : FloatingActionButton(
+              onPressed: _showAddItemDialog,
+              tooltip: 'Add item',
+              child: const Icon(Icons.add),
             ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _categoryController.text,
-              decoration: const InputDecoration(
-                labelText: 'Category',
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    final toPack = <PackingItem>[];
+    final packed = <PackingItem>[];
+    for (final item in _items) {
+      if (_selectedCategory == _allCategories ||
+          item.category == _selectedCategory) {
+        (item.packed ? packed : toPack).add(item);
+      }
+    }
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(child: _buildProgress(context)),
+        SliverToBoxAdapter(child: _buildCategoryFilter()),
+        if (toPack.isEmpty && packed.isEmpty)
+          SliverToBoxAdapter(child: _buildEmpty(context)),
+        ..._buildSection(context, 'To pack', toPack),
+        ..._buildSection(context, 'Packed', packed),
+        // Keeps the last item clear of the add button.
+        const SliverPadding(padding: EdgeInsets.only(bottom: 88)),
+      ],
+    );
+  }
+
+  Widget _buildProgress(BuildContext context) {
+    final theme = Theme.of(context);
+    final packedCount = _items.where((item) => item.packed).length;
+    final isDone = _items.isNotEmpty && packedCount == _items.length;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.tripPlan.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
-              items: _categories.where((c) => c != 'All').map((category) {
-                return DropdownMenuItem<String>(
-                  value: category,
-                  child: Text(category),
-                );
-              }).toList(),
-              onChanged: (value) {
-                if (value != null) {
-                  _categoryController.text = value;
-                }
-              },
+            ),
+            const SizedBox(height: 4),
+            Text(
+              isDone
+                  ? 'All packed, ready to go!'
+                  : '$packedCount of ${_items.length} packed',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: _items.isEmpty ? 0 : packedCount / _items.length,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(4),
+              semanticsLabel: 'Packing progress',
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+      ),
+    );
+  }
+
+  Widget _buildCategoryFilter() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Row(
+        spacing: 8,
+        children: [
+          for (final category in [_allCategories, ..._categoryIcons.keys])
+            ChoiceChip(
+              label: Text(category),
+              selected: category == _selectedCategory,
+              onSelected: (_) => setState(() => _selectedCategory = category),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        children: [
+          Icon(
+            Icons.backpack_outlined,
+            size: 56,
+            color: theme.colorScheme.primary.withAlpha(80),
           ),
-          TextButton(
-            onPressed: () {
-              _addItem(_nameController.text, _categoryController.text);
-              Navigator.of(context).pop();
-            },
-            child: const Text('Add'),
+          const SizedBox(height: 12),
+          Text(
+            _selectedCategory == _allCategories
+                ? 'Your packing list is empty'
+                : 'Nothing in ${_selectedCategory.toLowerCase()} yet',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          FilledButton.tonalIcon(
+            onPressed: _showAddItemDialog,
+            icon: const Icon(Icons.add),
+            label: const Text('Add item'),
           ),
         ],
       ),
     );
   }
 
-  List<PackingItem> _getFilteredItems() {
-    if (_selectedCategory == 'All') {
-      return _items;
-    } else {
-      return _items
-          .where((item) => item.category == _selectedCategory)
-          .toList();
-    }
+  List<Widget> _buildSection(
+    BuildContext context,
+    String title,
+    List<PackingItem> items,
+  ) {
+    if (items.isEmpty) return const [];
+    final theme = Theme.of(context);
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Semantics(
+            header: true,
+            child: Text(
+              '$title (${items.length})',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+      SliverList.builder(
+        itemCount: items.length,
+        itemBuilder: (context, index) => _buildItem(theme, items[index]),
+      ),
+    ];
   }
 
-  int _getCompletedItemsCount() {
-    return _items.where((item) => item.packed).length;
+  Widget _buildItem(ThemeData theme, PackingItem item) {
+    final colors = theme.colorScheme;
+    return Dismissible(
+      key: ValueKey(item.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        color: colors.errorContainer,
+        child: Icon(Icons.delete_outline, color: colors.onErrorContainer),
+      ),
+      onDismissed: (_) => _deleteItem(item),
+      child: CheckboxListTile(
+        value: item.packed,
+        onChanged: (value) => _change(() => item.packed = value ?? false),
+        title: Text(
+          item.name,
+          style: item.packed
+              ? TextStyle(
+                  decoration: TextDecoration.lineThrough,
+                  color: colors.onSurfaceVariant,
+                )
+              : null,
+        ),
+        subtitle: Text(item.category),
+        secondary: CircleAvatar(
+          backgroundColor: colors.secondaryContainer,
+          foregroundColor: colors.onSecondaryContainer,
+          child: Icon(_categoryIcons[item.category] ?? Icons.category),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddItemDialog extends StatefulWidget {
+  final String initialCategory;
+
+  const _AddItemDialog({required this.initialCategory});
+
+  @override
+  State<_AddItemDialog> createState() => _AddItemDialogState();
+}
+
+class _AddItemDialogState extends State<_AddItemDialog> {
+  final _nameController = TextEditingController();
+  late String _category = widget.initialCategory;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop((name: name, category: _category));
   }
 
   @override
   Widget build(BuildContext context) {
-    final filteredItems = _getFilteredItems();
-    final packedItems = filteredItems.where((item) => item.packed).toList();
-    final unpackedItems = filteredItems.where((item) => !item.packed).toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Packing List - ${widget.tripPlan.title}'),
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Add item'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameController,
+            decoration: const InputDecoration(labelText: 'Item name'),
+            textCapitalization: TextCapitalization.sentences,
+            autofocus: true,
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            initialValue: _category,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Category'),
+            items: [
+              for (final category in _categoryIcons.keys)
+                DropdownMenuItem(value: category, child: Text(category)),
+            ],
+            onChanged: (value) => _category = value ?? _category,
+          ),
+        ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                // Progress indicator
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Progress',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          Text(
-                            '${_getCompletedItemsCount()}/${_items.length} items packed',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        value: _items.isEmpty
-                            ? 0
-                            : _getCompletedItemsCount() / _items.length,
-                        backgroundColor: Theme.of(context)
-                            .colorScheme
-                            .outline
-                            .withValues(alpha: 0.2),
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Category filter
-                Container(
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _categories.length,
-                    itemBuilder: (context, index) {
-                      final category = _categories[index];
-                      final isSelected = category == _selectedCategory;
-
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: ChoiceChip(
-                          label: Text(category),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            if (selected) {
-                              setState(() {
-                                _selectedCategory = category;
-                              });
-                            }
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                ),
-
-                // Items list
-                Expanded(
-                  child: filteredItems.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.backpack_outlined,
-                                size: 64,
-                                color: Colors.grey[400],
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                _selectedCategory == 'All'
-                                    ? 'No items in your packing list'
-                                    : 'No ${_selectedCategory.toLowerCase()} items',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 8),
-                              ElevatedButton(
-                                onPressed: _showAddItemDialog,
-                                child: const Text('Add Item'),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView(
-                          children: [
-                            if (unpackedItems.isNotEmpty) ...[
-                              const Padding(
-                                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-                                child: Text(
-                                  'To Pack',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ),
-                              ...unpackedItems.map(_buildPackingListItem),
-                            ],
-                            if (packedItems.isNotEmpty) ...[
-                              Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                                child: Row(
-                                  children: [
-                                    const Text(
-                                      'Packed',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '(${packedItems.length})',
-                                      style: TextStyle(
-                                        color: Colors.grey[600],
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              ...packedItems.map(_buildPackingListItem),
-                            ],
-                          ],
-                        ),
-                ),
-              ],
-            ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _showAddItemDialog,
-        tooltip: 'Add Item',
-        child: const Icon(Icons.add),
-      ),
-    );
-  }
-
-  Widget _buildPackingListItem(PackingItem item) {
-    return Dismissible(
-      key: Key(item.id),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 16),
-        color: Colors.red,
-        child: const Icon(
-          Icons.delete_outline,
-          color: Colors.white,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
         ),
-      ),
-      onDismissed: (_) => _deleteItem(item.id),
-      child: CheckboxListTile(
-        value: item.packed,
-        onChanged: (_) => _toggleItemStatus(item.id),
-        title: Text(
-          item.name,
-          style: TextStyle(
-            decoration: item.packed ? TextDecoration.lineThrough : null,
-            color: item.packed ? Colors.grey : null,
+        ValueListenableBuilder(
+          valueListenable: _nameController,
+          builder: (context, value, _) => FilledButton(
+            onPressed: value.text.trim().isEmpty ? null : _submit,
+            child: const Text('Add'),
           ),
         ),
-        subtitle: Text(item.category),
-        secondary: CircleAvatar(
-          backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-          child: Icon(
-            _getCategoryIcon(item.category),
-            color: Theme.of(context).colorScheme.onSecondaryContainer,
-          ),
-        ),
-      ),
+      ],
     );
-  }
-
-  IconData _getCategoryIcon(String category) {
-    switch (category) {
-      case 'Essentials':
-        return Icons.star;
-      case 'Clothing':
-        return Icons.checkroom;
-      case 'Toiletries':
-        return Icons.bathroom;
-      case 'Electronics':
-        return Icons.devices;
-      case 'Documents':
-        return Icons.description;
-      default:
-        return Icons.category;
-    }
   }
 }

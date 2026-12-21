@@ -1,6 +1,20 @@
-import 'dart:convert';
+import 'dart:developer';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trip_viewer/models/saved_trip.dart';
+import 'package:trip_viewer/models/trip_plan.dart';
+import 'package:trip_viewer/services/trip_parser.dart';
+
+class CachedTrip {
+  final TripPlanResponse plan;
+  final DateTime? fetchedAt;
+
+  const CachedTrip({required this.plan, required this.fetchedAt});
+
+  bool get isStale =>
+      fetchedAt == null ||
+      DateTime.now().difference(fetchedAt!) >= TripCacheService.ttl;
+}
 
 class TripCacheService {
   static const String _tripDataKey = 'trip_data_';
@@ -14,55 +28,43 @@ class TripCacheService {
   static Future<void> cacheTrip(
     TripProvider provider,
     String tripId,
-    Map<String, dynamic> tripData,
+    String tripJson,
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final key = cacheKey(provider, tripId);
-    await prefs.setString('$_tripDataKey$key', jsonEncode(tripData));
+    await prefs.setString('$_tripDataKey$key', tripJson);
     await prefs.setInt(
       '$_lastFetchKey$key',
       DateTime.now().millisecondsSinceEpoch,
     );
   }
 
-  static Future<Map<String, dynamic>?> getCachedTrip(
+  /// Returns null when the trip is not cached or the entry is unreadable.
+  static Future<CachedTrip?> getCachedTrip(
     TripProvider provider,
     String tripId,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = cacheKey(provider, tripId);
-    final cachedData =
-        prefs.getString('$_tripDataKey$key') ??
-        (provider == TripProvider.wanderlog
-            ? prefs.getString('$_tripDataKey$tripId')
-            : null);
-    if (cachedData == null) return null;
-    return Map<String, dynamic>.from(jsonDecode(cachedData));
-  }
+    var key = cacheKey(provider, tripId);
+    if (provider == TripProvider.wanderlog &&
+        !prefs.containsKey('$_tripDataKey$key')) {
+      key = tripId; // Entries written before providers were introduced
+    }
+    final json = prefs.getString('$_tripDataKey$key');
+    if (json == null) return null;
 
-  static Future<DateTime?> getLastFetchTime(
-    TripProvider provider,
-    String tripId,
-  ) async {
-    final prefs = await SharedPreferences.getInstance();
-    final key = cacheKey(provider, tripId);
-    final timestamp =
-        prefs.getInt('$_lastFetchKey$key') ??
-        (provider == TripProvider.wanderlog
-            ? prefs.getInt('$_lastFetchKey$tripId')
-            : null);
-    return timestamp != null
-        ? DateTime.fromMillisecondsSinceEpoch(timestamp)
-        : null;
-  }
-
-  static Future<bool> shouldRefresh(
-    TripProvider provider,
-    String tripId,
-  ) async {
-    final lastFetch = await getLastFetchTime(provider, tripId);
-    if (lastFetch == null) return true;
-    return DateTime.now().difference(lastFetch) >= ttl;
+    final timestamp = prefs.getInt('$_lastFetchKey$key');
+    try {
+      return CachedTrip(
+        plan: (await parseTripJson(json)).plan,
+        fetchedAt: timestamp == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(timestamp),
+      );
+    } catch (e, stackTrace) {
+      log('Ignoring unreadable cached trip: $e', stackTrace: stackTrace);
+      return null;
+    }
   }
 
   static Future<void> deleteCachedTrip(

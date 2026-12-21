@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:trip_viewer/models/trip_plan.dart';
 import 'package:trip_viewer/theme/app_theme.dart';
-import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:trip_viewer/widgets/blocks/block_common.dart';
 
 class HotelBlockWidget extends StatefulWidget {
   final PlaceBlock placeBlock;
@@ -22,204 +21,116 @@ class HotelBlockWidget extends StatefulWidget {
   State<HotelBlockWidget> createState() => _HotelBlockWidgetState();
 }
 
-class _HotelBlockWidgetState extends State<HotelBlockWidget>
-    with SingleTickerProviderStateMixin {
-  late bool _isExpanded;
-  late AnimationController _controller;
-  late Animation<double> _heightFactor;
+class _HotelBlockWidgetState extends State<HotelBlockWidget> {
+  late bool _isExpanded = widget.initiallyExpanded;
 
-  @override
-  void initState() {
-    super.initState();
-    _isExpanded = widget.initiallyExpanded;
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 250),
-      vsync: this,
-    );
-    _heightFactor = _controller.drive(CurveTween(curve: Curves.easeOutCubic));
-    if (_isExpanded) _controller.value = 1.0;
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _toggleExpanded() {
-    setState(() {
-      _isExpanded = !_isExpanded;
-      _isExpanded ? _controller.forward() : _controller.reverse();
-    });
-  }
+  void _toggleExpanded() => setState(() => _isExpanded = !_isExpanded);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final accent = AppTheme.accent(AppTheme.hotelColor, theme.brightness);
+    final place = widget.placeBlock.place;
     final hotel = widget.placeBlock.hotel;
+    final checkIn = hotel?.checkIn;
+    final checkOut = hotel?.checkOut;
+    final description =
+        widget.metadata?.description ?? widget.metadata?.generatedDescription;
+    final mapsUri = placeMapsUri(place);
+    final openMaps =
+        mapsUri == null ? null : () => openExternally(context, mapsUri);
 
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: _toggleExpanded,
-        onLongPress: () {
-          if (widget.placeBlock.place.url != null) {
-            launchUrl(Uri.parse(widget.placeBlock.place.url!),
-                mode: LaunchMode.externalApplication);
-          }
-        },
-        child: IntrinsicHeight(
-          child: Row(
-            children: [
-              Container(
-                width: 4,
-                decoration: const BoxDecoration(
-                  color: AppTheme.hotelColor,
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(16),
-                    bottomLeft: Radius.circular(16),
+    return BlockCard(
+      accentColor: AppTheme.hotelColor,
+      expanded: _isExpanded,
+      onTap: _toggleExpanded,
+      onLongPress: openMaps,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: accent.withAlpha(30),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.hotel, color: accent, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        place.name,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (checkIn != null && checkOut != null)
+                        Text(
+                          '${formatShortDate(checkIn)} - ${formatShortDate(checkOut)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ),
-              Expanded(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, child) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Always-visible header
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: AppTheme.hotelColor.withAlpha(30),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(Icons.hotel,
-                                    color: AppTheme.hotelColor, size: 20),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      widget.placeBlock.place.name,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    if (hotel?.checkIn != null &&
-                                        hotel?.checkOut != null)
-                                      Text(
-                                        '${DateFormat('MMM d').format(DateTime.parse(hotel!.checkIn!))} - ${DateFormat('MMM d').format(DateTime.parse(hotel.checkOut!))}',
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              Icon(
-                                _isExpanded
-                                    ? Icons.expand_less
-                                    : Icons.expand_more,
-                                color:
-                                    theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Expandable content
-                        ClipRect(
-                          child: Align(
-                            heightFactor: _heightFactor.value,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                  16, 0, 16, 16),
-                              child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Divider(
-                                      color: theme
-                                          .colorScheme.outlineVariant,
-                                      height: 1),
-                                  const SizedBox(height: 12),
-                                  if (widget.metadata?.description !=
-                                          null ||
-                                      widget.metadata
-                                              ?.generatedDescription !=
-                                          null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                          bottom: 12),
-                                      child: Text(
-                                        widget.metadata?.description ??
-                                            widget.metadata
-                                                ?.generatedDescription ??
-                                            '',
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                          color: theme.colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                        maxLines: 3,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  if (hotel?.confirmationNumber != null)
-                                    _infoRow(
-                                      theme,
-                                      Icons.confirmation_number_outlined,
-                                      hotel!.confirmationNumber!,
-                                    ),
-                                  if (widget.expense != null)
-                                    Padding(
-                                      padding:
-                                          const EdgeInsets.only(top: 8),
-                                      child: _infoRow(
-                                        theme,
-                                        Icons.receipt_outlined,
-                                        widget.expense!.amount.format(),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+                const SizedBox(width: 8),
+                Icon(
+                  _isExpanded ? Icons.expand_less : Icons.expand_more,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+            BlockDetails(
+              expanded: _isExpanded,
+              builder: () => [
+                if (description != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      description,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                if (place.formattedAddress.isNotEmpty)
+                  BlockInfoRow(
+                    icon: Icons.location_on_outlined,
+                    label: place.formattedAddress,
+                  ),
+                if (hotel?.confirmationNumber != null)
+                  BlockInfoRow(
+                    icon: Icons.confirmation_number_outlined,
+                    label: 'Confirmation',
+                    detail: hotel!.confirmationNumber,
+                  ),
+                if (widget.expense != null)
+                  BlockExpenseRow(expense: widget.expense!),
+                if (openMaps != null) ...[
+                  const SizedBox(height: 4),
+                  TextButton.icon(
+                    onPressed: openMaps,
+                    icon: const Icon(Icons.map_outlined, size: 18),
+                    label: const Text('Open in Maps'),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
       ),
-    );
-  }
-
-  Widget _infoRow(ThemeData theme, IconData icon, String text) {
-    return Row(
-      children: [
-        Icon(icon,
-            size: 16, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Text(text, style: theme.textTheme.bodySmall),
-      ],
     );
   }
 }

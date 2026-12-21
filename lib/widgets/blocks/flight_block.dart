@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:trip_viewer/models/trip_plan.dart';
 import 'package:trip_viewer/theme/app_theme.dart';
-import 'package:intl/intl.dart';
+import 'package:trip_viewer/widgets/blocks/block_common.dart';
 
 class FlightBlockWidget extends StatefulWidget {
   final FlightBlock flightBlock;
@@ -21,191 +20,90 @@ class FlightBlockWidget extends StatefulWidget {
 }
 
 class _FlightBlockWidgetState extends State<FlightBlockWidget> {
-  late bool _isExpanded;
-
-  @override
-  void initState() {
-    super.initState();
-    _isExpanded = widget.initiallyExpanded;
-  }
+  late bool _isExpanded = widget.initiallyExpanded;
 
   void _toggleExpanded() => setState(() => _isExpanded = !_isExpanded);
 
   void _openFlightInfo() {
     final flightNumber = widget.flightBlock.flightInfo.flightNumber;
-    final url = "https://www.flightaware.com/live/flight/$flightNumber/";
-    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    openExternally(
+      context,
+      Uri.https('www.flightaware.com', '/live/flight/$flightNumber/'),
+    );
   }
 
-  String _formatDate(String date) {
-    return DateFormat('E, MMM d').format(DateTime.parse(date));
-  }
-
-  String _formatTime(String time) {
-    return DateFormat('HH:mm').format(DateTime.parse('2024-01-01T$time'));
+  /// Local calendar days between departure and arrival, e.g. for "+1".
+  int get _dayOffset {
+    final depart = DateTime.tryParse(widget.flightBlock.depart.date);
+    final arrive = DateTime.tryParse(widget.flightBlock.arrive.date);
+    if (depart == null || arrive == null) return 0;
+    return DateTime.utc(arrive.year, arrive.month, arrive.day)
+        .difference(DateTime.utc(depart.year, depart.month, depart.day))
+        .inDays;
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final flight = widget.flightBlock;
+    final offset = _dayOffset;
+    final arriveTime = formatBlockTime(flight.arrive.time);
 
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: _toggleExpanded,
-        onLongPress: _openFlightInfo,
-        child: IntrinsicHeight(
-          child: Row(
-            children: [
-              Container(
-                width: 4,
-                decoration: const BoxDecoration(
-                  color: AppTheme.flightColor,
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(16),
-                    bottomLeft: Radius.circular(16),
-                  ),
-                ),
+    return BlockCard(
+      accentColor: AppTheme.flightColor,
+      expanded: _isExpanded,
+      onTap: _toggleExpanded,
+      onLongPress: _openFlightInfo,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            BlockRoute(
+              icon: Icons.flight,
+              accentColor: AppTheme.flightColor,
+              label: flight.flightInfo.displayName,
+              depart: _AirportCode(
+                code: flight.depart.airport.iata,
+                time: formatBlockTime(flight.depart.time),
+                alignment: Alignment.centerLeft,
               ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      // Compact airport row (always shown)
-                      Row(
-                        children: [
-                          _AirportCode(
-                            code: flight.depart.airport.iata,
-                            time: _formatTime(flight.depart.time),
-                          ),
-                          Expanded(
-                            child: Column(
-                              children: [
-                                Text(
-                                  flight.flightInfo.displayName,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Divider(
-                                          color: AppTheme.flightColor
-                                              .withAlpha(80)),
-                                    ),
-                                    const Padding(
-                                      padding:
-                                          EdgeInsets.symmetric(horizontal: 8),
-                                      child: Icon(Icons.flight,
-                                          size: 18,
-                                          color: AppTheme.flightColor),
-                                    ),
-                                    Expanded(
-                                      child: Divider(
-                                          color: AppTheme.flightColor
-                                              .withAlpha(80)),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          _AirportCode(
-                            code: flight.arrive.airport.iata,
-                            time: _formatTime(flight.arrive.time),
-                          ),
-                        ],
-                      ),
-                      // Expanded details
-                      AnimatedCrossFade(
-                        duration: const Duration(milliseconds: 200),
-                        crossFadeState: _isExpanded
-                            ? CrossFadeState.showSecond
-                            : CrossFadeState.showFirst,
-                        firstChild: const SizedBox.shrink(),
-                        secondChild: Column(
-                          children: [
-                            const SizedBox(height: 12),
-                            Divider(
-                                color: theme.colorScheme.outlineVariant,
-                                height: 1),
-                            const SizedBox(height: 12),
-                            _buildDetailRow(
-                              theme,
-                              Icons.flight_takeoff,
-                              flight.depart.airport.name,
-                              _formatDate(flight.depart.date),
-                            ),
-                            const SizedBox(height: 8),
-                            _buildDetailRow(
-                              theme,
-                              Icons.flight_land,
-                              flight.arrive.airport.name,
-                              _formatDate(flight.arrive.date),
-                            ),
-                            if (flight.confirmationNumber != null) ...[
-                              const SizedBox(height: 8),
-                              _buildDetailRow(
-                                theme,
-                                Icons.confirmation_number_outlined,
-                                'Confirmation',
-                                flight.confirmationNumber!,
-                              ),
-                            ],
-                            if (widget.expense != null) ...[
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Icon(Icons.receipt_outlined,
-                                      size: 14,
-                                      color: theme
-                                          .colorScheme.onSurfaceVariant),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    widget.expense!.amount.format(),
-                                    style:
-                                        theme.textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              arrive: _AirportCode(
+                code: flight.arrive.airport.iata,
+                time: offset > 0 ? '$arriveTime +$offset' : arriveTime,
+                alignment: Alignment.centerRight,
               ),
-            ],
-          ),
+            ),
+            BlockDetails(
+              expanded: _isExpanded,
+              builder: () => [
+                BlockInfoRow(
+                  icon: Icons.flight_takeoff,
+                  label: flight.depart.airport.name,
+                  detail: formatBlockDate(flight.depart.date),
+                ),
+                BlockInfoRow(
+                  icon: Icons.flight_land,
+                  label: flight.arrive.airport.name,
+                  detail: formatBlockDate(flight.arrive.date),
+                ),
+                if (flight.confirmationNumber != null)
+                  BlockInfoRow(
+                    icon: Icons.confirmation_number_outlined,
+                    label: 'Confirmation',
+                    detail: flight.confirmationNumber,
+                  ),
+                if (widget.expense != null)
+                  BlockExpenseRow(expense: widget.expense!),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  onPressed: _openFlightInfo,
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('Track flight'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-    );
-  }
-
-  Widget _buildDetailRow(
-      ThemeData theme, IconData icon, String label, String detail) {
-    return Row(
-      children: [
-        Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(label, style: theme.textTheme.bodySmall),
-        ),
-        Text(
-          detail,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -213,28 +111,41 @@ class _FlightBlockWidgetState extends State<FlightBlockWidget> {
 class _AirportCode extends StatelessWidget {
   final String code;
   final String time;
+  final Alignment alignment;
 
-  const _AirportCode({required this.code, required this.time});
+  const _AirportCode({
+    required this.code,
+    required this.time,
+    required this.alignment,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      children: [
-        Text(
-          code,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
+    // Codes and times are short: shrink them rather than breaking them up.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: Column(
+        crossAxisAlignment: alignment == Alignment.centerLeft
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
+        children: [
+          Text(
+            code,
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          time,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+          const SizedBox(height: 2),
+          Text(
+            time,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

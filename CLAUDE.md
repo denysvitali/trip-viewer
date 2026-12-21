@@ -45,17 +45,17 @@ Map functionality uses MapLibre. No access token is required.
 
 **State management**: Pure `StatefulWidget` + `setState()`. No Provider/Riverpod/Bloc.
 
-**Data flow**: Provider import reference → provider fetch client → `TripPlanResponse.fromJson()` (json_serializable) → cached in SharedPreferences via `TripCacheService` with a 7-day TTL → rendered in UI.
+**Data flow**: Provider import reference → provider fetch client → `trip_parser.dart` (`TripPlanResponse.fromJson()`, in an isolate when large) → raw JSON cached in SharedPreferences via `TripCacheService` with a 7-day TTL → rendered in UI.
 
 **Key directories under `lib/`**:
-- `pages/` — Screen-level widgets. `trip.dart` is the main trip timeline (~850 lines) with date-based `PageView`, flight/hotel/transit aggregation by date, and a calendar strip.
-- `models/` — `trip_plan.dart` contains the full data model hierarchy. Uses `@JsonSerializable()` with build_runner-generated `.g.dart` files.
+- `pages/` — Screen-level widgets. `trip.dart` loads a trip and pages through its days; `day_view.dart` renders one day or undated section. `map_view.dart` draws via `MapSceneRenderer`, the only place that should touch map annotations.
+- `models/` — `trip_plan.dart` contains the full data model hierarchy. Uses `@JsonSerializable()` with build_runner-generated `.g.dart` files. `trip_schedule.dart` derives the per-day pages (flights/hotels/transit by date) once per plan.
 - `services/` — `trip_provider_service.dart` (provider parsing/fetching, currently Wanderlog only), `trip_storage_service.dart` (local imported trip references), `trip_cache_service.dart` (local trip data cache).
-- `widgets/blocks/` — Per-block-type widgets (`FlightBlock`, `PlaceBlock`, `HotelBlock`, `TransitBlock`, `NoteBlock`, `GenericBlock`).
+- `widgets/blocks/` — Shared pieces in `block_common.dart`, plus per-block-type widgets (`FlightBlock`, `PlaceBlock`, `HotelBlock`, `TransitBlock`, `NoteBlock`, `GenericBlock`).
 
 **Block polymorphism**: `Block.getBlock()` factory deserializes by `type` field into specific subtypes (place, flight, transit, note, hotel).
 
-**Navigation**: Bottom nav bar with `IndexedStack` (Trip, Explore, Settings). No named routes.
+**Navigation**: `TripListPage` is home and pushes `TripPage`, which pushes the map, budget, expenses, packing and info pages. `/settings` is the only named route.
 
 ## Android Signing
 

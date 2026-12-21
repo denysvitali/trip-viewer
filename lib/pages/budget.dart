@@ -2,247 +2,206 @@ import 'package:flutter/material.dart';
 import 'package:trip_viewer/models/trip_plan.dart';
 import 'package:trip_viewer/pages/expenses.dart';
 
-class BudgetPage extends StatelessWidget {
+class BudgetPage extends StatefulWidget {
   final Budget budget;
 
   const BudgetPage({super.key, required this.budget});
 
   @override
+  State<BudgetPage> createState() => _BudgetPageState();
+}
+
+typedef _Category = ({
+  String name,
+  List<Expense> expenses,
+  Map<String, double> totals,
+});
+
+class _BudgetPageState extends State<BudgetPage> {
+  late Map<String, double> _totals;
+  late List<_Category> _categories;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(BudgetPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.budget, widget.budget)) _prepare();
+  }
+
+  void _prepare() {
+    final expenses = widget.budget.expenses;
+    _totals = totalsByCurrency(expenses);
+
+    final byCategory = <String, List<Expense>>{};
+    for (final expense in expenses) {
+      final name = expense.category ?? '';
+      (byCategory[name.isEmpty ? 'Uncategorized' : name] ??= []).add(expense);
+    }
+    _categories = [
+      for (final MapEntry(:key, :value) in byCategory.entries)
+        (name: key, expenses: value, totals: totalsByCurrency(value)),
+    ];
+    // Amounts are only comparable within a single currency.
+    if (_totals.length == 1) {
+      _categories.sort(
+        (a, b) => b.totals.values.single.compareTo(a.totals.values.single),
+      );
+    } else {
+      _categories.sort((a, b) => a.name.compareTo(b.name));
+    }
+  }
+
+  void _openExpenses(List<Expense> expenses, {String title = 'Expenses'}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ExpensesPage(expenses: expenses, title: title),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    // Group expenses by currency
-    final expensesByCurrency = <String, List<Expense>>{};
-    for (final expense in budget.expenses) {
-      final currency = expense.amount.currencyCode ?? 'USD';
-      expensesByCurrency.putIfAbsent(currency, () => []).add(expense);
-    }
-
-    // Group expenses by category
-    final expensesByCategory = <String, List<Expense>>{};
-    for (final expense in budget.expenses) {
-      final category = expense.category ?? 'Uncategorized';
-      expensesByCategory.putIfAbsent(category, () => []).add(expense);
-    }
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Budget'),
         actions: [
           IconButton(
             icon: const Icon(Icons.list),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      ExpensesPage(expenses: budget.expenses),
-                ),
-              );
-            },
+            onPressed: () => _openExpenses(widget.budget.expenses),
             tooltip: 'View all expenses',
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // Spending summary by currency
-          _buildSpendingSummary(theme, expensesByCurrency),
-          const SizedBox(height: 16),
-
-          // Spending by category
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'By Category',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+      body: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        itemCount: _categories.isEmpty ? 1 : _categories.length + 2,
+        itemBuilder: (context, index) {
+          if (index == 0) return _buildSummary(theme);
+          if (index == 1) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 20, bottom: 4),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'By category',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(height: 12),
-                  for (final category in expensesByCategory.keys)
-                    _buildCategoryRow(
-                      context,
-                      theme,
-                      category,
-                      expensesByCategory[category]!,
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ],
+            );
+          }
+          return _buildCategory(theme, _categories[index - 2]);
+        },
       ),
     );
   }
 
-  Widget _buildSpendingSummary(
-      ThemeData theme, Map<String, List<Expense>> expensesByCurrency) {
-    if (expensesByCurrency.isEmpty) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Center(
-            child: Column(
-              children: [
-                Icon(Icons.account_balance_wallet_outlined,
-                    size: 48,
-                    color: theme.colorScheme.onSurfaceVariant.withAlpha(120)),
-                const SizedBox(height: 12),
-                Text('No expenses recorded',
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    )),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
+  Widget _buildSummary(ThemeData theme) {
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Total Spent',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+            Text('Total spent', style: muted),
+            const SizedBox(height: 4),
+            if (_totals.isEmpty)
+              Text(
+                'No expenses recorded',
+                style: theme.textTheme.titleMedium,
               ),
-            ),
-            const SizedBox(height: 12),
-            for (final entry in expensesByCurrency.entries) ...[
-              _buildCurrencyTotal(theme, entry.key, entry.value),
-              if (entry.key != expensesByCurrency.keys.last)
-                const SizedBox(height: 8),
-            ],
-            if (budget.amount.amount > 0) ...[
-              const Divider(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Budget', style: theme.textTheme.bodyMedium),
-                  Text(
-                    budget.amount.format(),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
+            for (final MapEntry(key: currency, value: total) in _totals.entries)
+              Text(
+                formatMoney(total, currency),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ],
+            if (widget.budget.amount.amount > 0) ..._buildBudget(theme, muted),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCurrencyTotal(
-      ThemeData theme, String currency, List<Expense> expenses) {
-    final total =
-        expenses.fold<double>(0, (sum, e) => sum + e.amount.amount);
+  List<Widget> _buildBudget(ThemeData theme, TextStyle? muted) {
+    final limit = widget.budget.amount.amount;
+    final currency = widget.budget.amount.currencyCode ?? '';
+    final spent = _totals[currency] ?? 0;
+    final remaining = limit - spent;
+    final isOver = remaining < 0;
+    final hasOtherCurrencies = _totals.keys.any((key) => key != currency);
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer.withAlpha(120),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                currency,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: theme.colorScheme.onPrimaryContainer,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '${expenses.length} expense${expenses.length != 1 ? 's' : ''}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
+    return [
+      const SizedBox(height: 16),
+      LinearProgressIndicator(
+        value: (spent / limit).clamp(0.0, 1.0),
+        minHeight: 8,
+        borderRadius: BorderRadius.circular(4),
+        color: isOver ? theme.colorScheme.error : null,
+        semanticsLabel: 'Budget used',
+      ),
+      const SizedBox(height: 8),
+      Text('Budget: ${formatMoney(limit, currency)}', style: muted),
+      Text(
+        isOver
+            ? '${formatMoney(-remaining, currency)} over budget'
+            : '${formatMoney(remaining, currency)} left',
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: isOver ? theme.colorScheme.error : null,
+          fontWeight: FontWeight.w600,
         ),
+      ),
+      if (hasOtherCurrencies) ...[
+        const SizedBox(height: 4),
         Text(
-          '$currency ${total.toStringAsFixed(2)}',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
+          'Spending in other currencies is not counted against the budget.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
       ],
-    );
+    ];
   }
 
-  Widget _buildCategoryRow(
-    BuildContext context,
-    ThemeData theme,
-    String category,
-    List<Expense> expenses,
-  ) {
-    // Group by currency within category
-    final byCurrency = <String, double>{};
-    for (final e in expenses) {
-      final curr = e.amount.currencyCode ?? 'USD';
-      byCurrency[curr] = (byCurrency[curr] ?? 0) + e.amount.amount;
-    }
-
+  Widget _buildCategory(ThemeData theme, _Category category) {
+    final count = category.expenses.length;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ExpensesPage(
-              expenses: expenses,
-              title: category,
-            ),
-          ),
-        );
-      },
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _openExpenses(category.expenses,
+          title: expenseCategoryLabel(category.name)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.secondaryContainer.withAlpha(120),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                _getCategoryIcon(category),
-                size: 20,
-                color: theme.colorScheme.onSecondaryContainer,
-              ),
+            CircleAvatar(
+              backgroundColor: theme.colorScheme.secondaryContainer,
+              foregroundColor: theme.colorScheme.onSecondaryContainer,
+              child: Icon(expenseCategoryIcon(category.name), size: 20),
             ),
             const SizedBox(width: 12),
             Expanded(
+              flex: 3,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(expenseCategoryLabel(category.name),
+                      style: theme.textTheme.bodyLarge),
                   Text(
-                    category,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '${expenses.length} item${expenses.length != 1 ? 's' : ''}',
+                    count == 1 ? '1 item' : '$count items',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -250,41 +209,33 @@ class BudgetPage extends StatelessWidget {
                 ],
               ),
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final entry in byCurrency.entries)
-                  Text(
-                    '${entry.key} ${entry.value.toStringAsFixed(2)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final MapEntry(key: currency, value: total)
+                      in category.totals.entries)
+                    Text(
+                      formatMoney(total, currency),
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_right,
-                size: 18, color: theme.colorScheme.onSurfaceVariant),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ],
         ),
       ),
     );
-  }
-
-  IconData _getCategoryIcon(String category) {
-    switch (category.toLowerCase()) {
-      case 'flights':
-        return Icons.flight;
-      case 'lodging':
-        return Icons.hotel;
-      case 'food':
-        return Icons.restaurant;
-      case 'activities':
-        return Icons.local_activity;
-      case 'transport':
-        return Icons.directions_transit;
-      default:
-        return Icons.receipt_long;
-    }
   }
 }

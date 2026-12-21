@@ -1,6 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:timeago/timeago.dart' as timeago;
@@ -32,9 +32,6 @@ class _TripListPageState extends State<TripListPage> {
   }
 
   Future<void> _loadTrips({bool migrateLegacyTrip = false}) async {
-    if (!_isLoading) {
-      setState(() => _isLoading = true);
-    }
     if (migrateLegacyTrip && !_didRunLegacyMigration) {
       await TripStorageService.migrateLegacyTripId();
       _didRunLegacyMigration = true;
@@ -49,99 +46,18 @@ class _TripListPageState extends State<TripListPage> {
   }
 
   Future<void> _showAddTripDialog() async {
-    final controller = TextEditingController();
-    var selectedProvider = TripProvider.wanderlog;
     final reference = await showDialog<TripImportReference>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Import Trip'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              DropdownButtonFormField<TripProvider>(
-                initialValue: selectedProvider,
-                decoration: const InputDecoration(labelText: 'Provider'),
-                items: TripProviderService.providers
-                    .map(
-                      (client) => DropdownMenuItem(
-                        value: client.provider,
-                        child: Text(client.displayName),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (provider) {
-                  if (provider == null) return;
-                  setDialogState(() => selectedProvider = provider);
-                },
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Enter a trip ID or paste a trip URL',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'e.g. vevtulccsc or a trip URL',
-                ),
-                onSubmitted: (value) {
-                  if (value.isEmpty) return;
-                  Navigator.pop(
-                    context,
-                    TripProviderService.parseImport(
-                      provider: selectedProvider,
-                      input: value,
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (controller.text.isEmpty) return;
-                Navigator.pop(
-                  context,
-                  TripProviderService.parseImport(
-                    provider: selectedProvider,
-                    input: controller.text,
-                  ),
-                );
-              },
-              child: const Text('Import'),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => const _ImportTripDialog(),
     );
+    if (reference == null) return;
 
-    if (reference != null && reference.tripId.isNotEmpty) {
-      await TripStorageService.addTrip(
-        reference.tripId,
-        provider: reference.provider,
-      );
-      await _loadTrips();
-      if (mounted) {
-        _openTrip(
-          _trips.firstWhere(
-            (t) =>
-                t.provider == reference.provider &&
-                t.tripId == reference.tripId,
-          ),
-        );
-      }
-    }
+    final trip = await TripStorageService.addTrip(
+      reference.tripId,
+      provider: reference.provider,
+    );
+    await _loadTrips();
+    if (mounted) _openTrip(trip);
   }
 
   void _openTrip(SavedTrip trip) {
@@ -173,6 +89,7 @@ class _TripListPageState extends State<TripListPage> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Remove'),
@@ -195,6 +112,7 @@ class _TripListPageState extends State<TripListPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Settings',
             onPressed: () {
               Navigator.pushNamed(context, '/settings');
             },
@@ -206,37 +124,48 @@ class _TripListPageState extends State<TripListPage> {
           : _trips.isEmpty
               ? _buildEmptyState()
               : _buildTripList(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showAddTripDialog,
-        icon: const Icon(Icons.add),
-        label: const Text('Import Trip'),
-      ),
+      // The empty state has its own import button.
+      floatingActionButton: _trips.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _showAddTripDialog,
+              icon: const Icon(Icons.add),
+              label: const Text('Import Trip'),
+            ),
     );
   }
 
   Widget _buildEmptyState() {
+    final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.luggage_outlined,
-              size: 80,
-              color: Theme.of(context).colorScheme.primary.withAlpha(120),
+            Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.luggage_outlined,
+                size: 56,
+                color: theme.colorScheme.onPrimaryContainer,
+              ),
             ),
             const SizedBox(height: 24),
             Text(
               'No trips yet',
-              style: Theme.of(context).textTheme.headlineSmall,
+              style: theme.textTheme.headlineSmall,
+              textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              'Import your first trip to get started',
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+              'Paste a trip link to see its itinerary here',
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -252,30 +181,157 @@ class _TripListPageState extends State<TripListPage> {
   }
 
   Widget _buildTripList() {
+    const minCardWidth = 340.0;
+    const maxContentWidth = 1200.0;
+    const spacing = 12.0;
+
     return RefreshIndicator(
       onRefresh: _loadTrips,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-        itemCount: _trips.length,
-        itemBuilder: (context, index) {
-          return _TripCard(
-            trip: _trips[index],
-            onTap: () => _openTrip(_trips[index]),
-            onDelete: () => _deleteTrip(_trips[index]),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final contentWidth =
+              math.min(constraints.maxWidth - 32, maxContentWidth);
+          final columns = ((contentWidth + spacing) / (minCardWidth + spacing))
+              .floor()
+              .clamp(1, 3);
+          final sidePadding = (constraints.maxWidth - contentWidth) / 2;
+
+          // Rows instead of a grid, so that cards can be as tall as they need.
+          return ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(sidePadding, 8, sidePadding, 88),
+            itemCount: (_trips.length / columns).ceil(),
+            itemBuilder: (context, row) => Padding(
+              padding: const EdgeInsets.only(bottom: spacing),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var column = 0; column < columns; column++) ...[
+                    if (column > 0) const SizedBox(width: spacing),
+                    Expanded(
+                      child: _buildTripCard(
+                        row * columns + column,
+                        alwaysShowCover: columns > 1,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           );
         },
       ),
+    );
+  }
+
+  Widget _buildTripCard(int index, {required bool alwaysShowCover}) {
+    if (index >= _trips.length) return const SizedBox.shrink();
+    final trip = _trips[index];
+    return _TripCard(
+      key: ValueKey(trip.cacheKey),
+      trip: trip,
+      alwaysShowCover: alwaysShowCover,
+      onTap: () => _openTrip(trip),
+      onDelete: () => _deleteTrip(trip),
+    );
+  }
+}
+
+/// Owns its text controller, so that it outlives the closing animation.
+class _ImportTripDialog extends StatefulWidget {
+  const _ImportTripDialog();
+
+  @override
+  State<_ImportTripDialog> createState() => _ImportTripDialogState();
+}
+
+class _ImportTripDialogState extends State<_ImportTripDialog> {
+  final _controller = TextEditingController();
+  var _provider = TripProvider.wanderlog;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final reference = TripProviderService.parseImport(
+      provider: _provider,
+      input: _controller.text,
+    );
+    if (reference.tripId.isEmpty) {
+      setState(() => _error = 'Enter a valid trip ID or URL');
+      return;
+    }
+    Navigator.pop(context, reference);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Import Trip'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<TripProvider>(
+            initialValue: _provider,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Provider'),
+            items: [
+              for (final client in TripProviderService.providers)
+                DropdownMenuItem(
+                  value: client.provider,
+                  child: Text(client.displayName),
+                ),
+            ],
+            onChanged: (provider) {
+              if (provider != null) setState(() => _provider = provider);
+            },
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            autocorrect: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: 'Trip ID or URL',
+              hintText: 'e.g. vevtulccsc',
+              errorText: _error,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            // Unlike onSubmitted, this keeps the focus on invalid input.
+            onEditingComplete: _submit,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Import')),
+      ],
     );
   }
 }
 
 class _TripCard extends StatelessWidget {
   final SavedTrip trip;
+  final bool alwaysShowCover;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
   const _TripCard({
+    super.key,
     required this.trip,
+    required this.alwaysShowCover,
     required this.onTap,
     required this.onDelete,
   });
@@ -283,188 +339,158 @@ class _TripCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final hasImage = trip.firstImageKey != null;
+    final imageKey = trip.firstImageKey;
+    final showCover = imageKey != null || alwaysShowCover;
+    final placeCount = trip.placeCount ?? 0;
+    final dateRange = _dateRange();
+    final status = _status();
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Card(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (hasImage)
-                SizedBox(
-                  height: 140,
-                  width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image(
-                        image: CachedNetworkImageProvider(
-                          getImageUrlById(trip.firstImageKey!),
-                        ),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: theme.colorScheme.primaryContainer,
-                          child: Icon(
-                            Icons.travel_explore,
-                            size: 48,
-                            color: theme.colorScheme.onPrimaryContainer,
-                          ),
-                        ),
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (showCover)
+              SizedBox(
+                height: 140,
+                width: double.infinity,
+                child: CoverImage(
+                  url: imageKey == null ? null : getImageUrlById(imageKey),
+                  icon: Icons.travel_explore,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 4, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!showCover) ...[
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      // Gradient overlay for readability
-                      Positioned(
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        height: 60,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withAlpha(120),
-                              ],
+                      child: Icon(
+                        Icons.travel_explore,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          trip.title ?? trip.tripId,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (dateRange != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              dateRange,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: 'Trip options',
+                    onSelected: (action) => action(),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: onDelete,
+                        child: const Row(
+                          children: [
+                            Icon(Icons.delete_outline, size: 20),
+                            SizedBox(width: 8),
+                            Text('Remove'),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (!hasImage) ...[
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              Icons.travel_explore,
-                              color: theme.colorScheme.onPrimaryContainer,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                        ],
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                trip.title ?? trip.tripId,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (trip.startDate != null &&
-                                  trip.endDate != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    _formatDateRange(
-                                      trip.startDate!,
-                                      trip.endDate!,
-                                    ),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Text(
-                                  'ID: ${trip.tripId}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        PopupMenuButton(
-                          itemBuilder: (context) => [
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.delete_outline, size: 20),
-                                  SizedBox(width: 8),
-                                  Text('Remove'),
-                                ],
-                              ),
-                            ),
-                          ],
-                          onSelected: (value) {
-                            if (value == 'delete') onDelete();
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        if (trip.placeCount != null && trip.placeCount! > 0)
-                          _InfoChip(
-                            icon: Icons.place_outlined,
-                            label: '${trip.placeCount} places',
-                          ),
-                        if (trip.placeCount != null && trip.placeCount! > 0)
-                          const SizedBox(width: 8),
-                        _InfoChip(
-                          icon: Icons.cloud_outlined,
-                          label: trip.provider.displayName,
-                        ),
-                        const Spacer(),
-                        Text(
-                          timeago.format(
-                            DateTime.fromMillisecondsSinceEpoch(
-                              trip.lastAccessedAt,
-                            ),
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (status != null)
+                    _InfoChip(icon: Icons.event_outlined, label: status),
+                  if (placeCount > 0)
+                    _InfoChip(
+                      icon: Icons.place_outlined,
+                      label: placeCount == 1 ? '1 place' : '$placeCount places',
+                    ),
+                  _InfoChip(
+                    icon: Icons.cloud_outlined,
+                    label: trip.provider.displayName,
+                  ),
+                  Text(
+                    'Opened ${timeago.format(
+                      DateTime.fromMillisecondsSinceEpoch(trip.lastAccessedAt),
+                    )}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  String _formatDateRange(String startDate, String endDate) {
-    final start = DateTime.parse(startDate);
-    final end = DateTime.parse(endDate);
-    if (start.year == end.year && start.month == end.month) {
-      return '${DateFormat('MMM d').format(start)} - ${DateFormat('d, yyyy').format(end)}';
+  /// Whether the trip is ongoing or coming up; null for past trips.
+  String? _status() {
+    final start = DateTime.tryParse(trip.startDate ?? '');
+    final end = DateTime.tryParse(trip.endDate ?? '');
+    if (start == null || end == null) return null;
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final daysLeft = DateTime.utc(start.year, start.month, start.day)
+        .difference(today)
+        .inDays;
+    if (daysLeft == 1) return 'Tomorrow';
+    if (daysLeft > 1) return 'In $daysLeft days';
+    final isOver = DateTime.utc(end.year, end.month, end.day).isBefore(today);
+    return isOver ? null : 'Happening now';
+  }
+
+  String? _dateRange() {
+    final start = DateTime.tryParse(trip.startDate ?? '');
+    final end = DateTime.tryParse(trip.endDate ?? '');
+    if (start == null || end == null) return null;
+    final monthDay = DateFormat('MMM d');
+    final full = DateFormat('MMM d, yyyy');
+    if (start == end) return full.format(start);
+    if (start.year != end.year) {
+      return '${full.format(start)} - ${full.format(end)}';
     }
-    if (start.year == end.year) {
-      return '${DateFormat('MMM d').format(start)} - ${DateFormat('MMM d, yyyy').format(end)}';
+    if (start.month != end.month) {
+      return '${monthDay.format(start)} - ${full.format(end)}';
     }
-    return '${DateFormat('MMM d, yyyy').format(start)} - ${DateFormat('MMM d, yyyy').format(end)}';
+    return '${monthDay.format(start)} - ${DateFormat('d, yyyy').format(end)}';
   }
 }
 
@@ -488,10 +514,12 @@ class _InfoChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: theme.colorScheme.onSecondaryContainer),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSecondaryContainer,
+          Flexible(
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
+              ),
             ),
           ),
         ],

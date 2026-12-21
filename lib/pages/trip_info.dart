@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:timeago/timeago.dart' as timeago;
-import 'package:trip_viewer/models/amount.dart';
 import 'package:trip_viewer/models/saved_trip.dart';
 import 'package:trip_viewer/models/trip_plan.dart';
+import 'package:trip_viewer/pages/expenses.dart';
 
-class TripInfoPage extends StatelessWidget {
+class TripInfoPage extends StatefulWidget {
   final TripProvider provider;
   final String tripId;
   final TripPlanResponse plan;
@@ -21,13 +21,30 @@ class TripInfoPage extends StatelessWidget {
   });
 
   @override
+  State<TripInfoPage> createState() => _TripInfoPageState();
+}
+
+class _TripInfoPageState extends State<TripInfoPage> {
+  late _TripStats _stats = _TripStats.fromPlan(widget.plan);
+
+  @override
+  void didUpdateWidget(TripInfoPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.plan, widget.plan)) {
+      _stats = _TripStats.fromPlan(widget.plan);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final stats = _TripStats.fromPlan(plan);
+    final TripInfoPage(:provider, :tripId, :plan, :lastFetchTime) = widget;
+    final stats = _stats;
+    final budget = plan.tripPlan.itinerary.budget.amount;
     final theme = Theme.of(context);
     final lastUpdatedLabel = lastFetchTime == null
         ? null
-        : '${DateFormat.yMMMd().add_jm().format(lastFetchTime!)} '
-            '(${timeago.format(lastFetchTime!)})';
+        : '${DateFormat.yMMMd().add_jm().format(lastFetchTime)} '
+            '(${timeago.format(lastFetchTime)})';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Trip Info')),
@@ -48,8 +65,7 @@ class TripInfoPage extends StatelessWidget {
               _InfoRow(
                 label: 'Trip ID',
                 value: tripId,
-                icon: Icons.copy_outlined,
-                onLongPress: () => _copyTripId(context),
+                onCopy: _copyTripId,
               ),
               if (lastUpdatedLabel != null)
                 _InfoRow(label: 'Last updated', value: lastUpdatedLabel),
@@ -93,7 +109,9 @@ class TripInfoPage extends StatelessWidget {
             children: [
               _InfoRow(
                 label: 'Budget amount',
-                value: plan.tripPlan.itinerary.budget.amount.format(),
+                value: budget.amount > 0
+                    ? formatMoney(budget.amount, budget.currencyCode ?? '')
+                    : 'Not set',
               ),
               _InfoRow(
                 label: 'Expenses',
@@ -129,9 +147,9 @@ class TripInfoPage extends StatelessWidget {
     );
   }
 
-  Future<void> _copyTripId(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: tripId));
-    if (!context.mounted) return;
+  Future<void> _copyTripId() async {
+    await Clipboard.setData(ClipboardData(text: widget.tripId));
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Trip ID copied')),
     );
@@ -244,26 +262,19 @@ class _TripStats {
 
   static String _dayCountLabel(List<DateTime> dates) {
     if (dates.isEmpty) return '0';
-    final uniqueDates = dates
-        .map((date) => DateTime(date.year, date.month, date.day))
-        .toSet();
+    final uniqueDates =
+        dates.map((date) => DateTime(date.year, date.month, date.day)).toSet();
     return uniqueDates.length.toString();
   }
 
   static String _expenseTotalLabel(List<Expense> expenses) {
     if (expenses.isEmpty) return 'No expenses';
 
-    final totalsByCurrency = <String, double>{};
-    for (final expense in expenses) {
-      final currency = expense.amount.currencyCode ?? '';
-      totalsByCurrency[currency] =
-          (totalsByCurrency[currency] ?? 0) + expense.amount.amount;
-    }
-
-    final labels = totalsByCurrency.entries.map((entry) {
-      return Amount(amount: entry.value, currencyCode: entry.key).format();
-    }).toList()
-      ..sort();
+    final labels = [
+      for (final MapEntry(key: currency, value: total)
+          in totalsByCurrency(expenses).entries)
+        formatMoney(total, currency),
+    ]..sort();
     return labels.join(' + ');
   }
 }
@@ -285,8 +296,9 @@ class _InfoSection extends StatelessWidget {
           children: [
             Text(
               title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 8),
@@ -301,58 +313,55 @@ class _InfoSection extends StatelessWidget {
 class _InfoRow extends StatelessWidget {
   final String label;
   final String value;
-  final IconData? icon;
-  final VoidCallback? onLongPress;
+  final VoidCallback? onCopy;
 
-  const _InfoRow({
-    required this.label,
-    required this.value,
-    this.icon,
-    this.onLongPress,
-  });
+  const _InfoRow({required this.label, required this.value, this.onCopy});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return InkWell(
-      onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(8),
+    // Side by side, long words would break mid-word at large text sizes.
+    final isStacked = MediaQuery.textScalerOf(context).scale(14) > 20;
+    final labelText = Text(
+      label,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+    final valueText = Text(
+      value,
+      style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+      textAlign: isStacked ? TextAlign.start : TextAlign.end,
+    );
+
+    final row = MergeSemantics(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 2,
-              child: Text(
-                label,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+        child: isStacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [labelText, valueText],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 2, child: labelText),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 3, child: valueText),
+                ],
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 3,
-              child: Text(
-                value,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-                textAlign: TextAlign.end,
-              ),
-            ),
-            if (icon != null) ...[
-              const SizedBox(width: 8),
-              Icon(
-                icon,
-                size: 18,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ],
-          ],
-        ),
       ),
+    );
+    if (onCopy == null) return row;
+    return Row(
+      children: [
+        Expanded(child: row),
+        IconButton(
+          icon: const Icon(Icons.copy_outlined, size: 18),
+          tooltip: 'Copy ${label.toLowerCase()}',
+          onPressed: onCopy,
+        ),
+      ],
     );
   }
 }

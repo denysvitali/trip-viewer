@@ -1,8 +1,9 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
 import 'package:trip_viewer/models/saved_trip.dart';
+import 'package:trip_viewer/services/trip_parser.dart';
 
 class TripImportReference {
   final TripProvider provider;
@@ -11,16 +12,29 @@ class TripImportReference {
   const TripImportReference({required this.provider, required this.tripId});
 }
 
+/// A failed fetch, with a [message] that can be shown to the user.
+class TripFetchException implements Exception {
+  final String message;
+  final Object? cause;
+
+  const TripFetchException(this.message, [this.cause]);
+
+  @override
+  String toString() =>
+      'TripFetchException: $message${cause == null ? '' : ' ($cause)'}';
+}
+
 abstract class TripProviderClient {
   TripProvider get provider;
   String get displayName;
   String parseTripId(String input);
-  Future<Map<String, dynamic>> fetchTrip(String tripId);
+  Future<TripPayload> fetchTrip(String tripId);
 }
 
 class WanderlogTripProviderClient implements TripProviderClient {
   static const _apiUrl = 'https://wanderlog.com/api/tripPlans/';
   static const _proxyUrl = 'https://whateverorigin.org/get?url=';
+  static const _timeout = Duration(seconds: 20);
 
   @override
   TripProvider get provider => TripProvider.wanderlog;
@@ -42,27 +56,47 @@ class WanderlogTripProviderClient implements TripProviderClient {
   }
 
   @override
-  Future<Map<String, dynamic>> fetchTrip(String tripId) async {
+  Future<TripPayload> fetchTrip(String tripId) async {
     final url = Uri.parse('$_apiUrl$tripId?clientSchemaVersion=2');
     final requestUrl = kIsWeb
         ? Uri.parse('$_proxyUrl${Uri.encodeComponent(url.toString())}')
         : url;
-    final response = await http.get(requestUrl);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('Trip provider returned ${response.statusCode}');
+
+    final client = http.Client();
+    try {
+      final response = await client.get(requestUrl).timeout(_timeout);
+      final status = response.statusCode;
+      if (status == 401 || status == 403 || status == 404) {
+        throw TripFetchException(
+          'Trip not found. Check that it exists and is shared.',
+          'HTTP $status',
+        );
+      }
+      if (status < 200 || status >= 300) {
+        throw TripFetchException(
+          '$displayName is having problems. Try again later.',
+          'HTTP $status',
+        );
+      }
+      return await parseTripResponse(response.bodyBytes);
+    } on TimeoutException catch (e) {
+      throw TripFetchException(
+        '$displayName took too long to respond. Try again.',
+        e,
+      );
+    } on http.ClientException catch (e) {
+      throw TripFetchException(
+        'Could not reach $displayName. Check your connection.',
+        e,
+      );
+    } on FormatException catch (e) {
+      throw TripFetchException(
+        '$displayName returned a trip that could not be read.',
+        e,
+      );
+    } finally {
+      client.close();
     }
-
-    final decodedBody = jsonDecode(response.body);
-    if (!kIsWeb) {
-      return Map<String, dynamic>.from(decodedBody as Map<String, dynamic>);
-    }
-
-    final responseBody =
-        decodedBody is Map<String, dynamic> && decodedBody['contents'] is String
-            ? decodedBody['contents'] as String
-            : response.body;
-
-    return Map<String, dynamic>.from(jsonDecode(responseBody) as Map);
   }
 }
 
@@ -86,7 +120,7 @@ class TripProviderService {
     );
   }
 
-  static Future<Map<String, dynamic>> fetchTrip({
+  static Future<TripPayload> fetchTrip({
     required TripProvider provider,
     required String tripId,
   }) {
